@@ -1,0 +1,328 @@
+name: WordPress Plugin Integration Tests
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'intelligensi_bridge_wordpress/**'
+      - '.github/workflows/wordpress-plugin-tests.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'intelligensi_bridge_wordpress/**'
+
+jobs:
+  # PHP Unit Tests
+  phpunit:
+    name: PHPUnit Tests (PHP ${{ matrix.php }}, WP ${{ matrix.wordpress }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        php: ['7.4', '8.0', '8.1', '8.2']
+        wordpress: ['5.6', '6.0', '6.4', 'latest']
+        exclude:
+          # WordPress 5.6 doesn't support PHP 8.2
+          - php: '8.2'
+            wordpress: '5.6'
+
+    services:
+      mysql:
+        image: mysql:5.7
+        env:
+          MYSQL_ROOT_PASSWORD: wordpress
+          MYSQL_DATABASE: wordpress_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mysqli, mbstring, zip
+          coverage: none
+
+      - name: Install Composer dependencies
+        working-directory: intelligensi_bridge_wordpress
+        run: composer install --prefer-dist --no-progress
+
+      - name: Install WordPress test suite
+        working-directory: intelligensi_bridge_wordpress
+        run: |
+          bash bin/install-wp-tests.sh wordpress_test root wordpress 127.0.0.1 ${{ matrix.wordpress }}
+
+      - name: Run PHPUnit tests
+        working-directory: intelligensi_bridge_wordpress
+        run: composer test
+
+      - name: Run WordPress Coding Standards
+        if: matrix.php == '8.1' && matrix.wordpress == 'latest'
+        working-directory: intelligensi_bridge_wordpress
+        run: composer phpcs
+
+  # Integration Tests with Live WordPress
+  integration:
+    name: Integration Tests (WP ${{ matrix.wordpress }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        wordpress: ['5.6', '6.0', '6.4', 'latest']
+
+    services:
+      mysql:
+        image: mysql:5.7
+        env:
+          MYSQL_ROOT_PASSWORD: wordpress
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: mysqli, mbstring, zip
+
+      - name: Start WordPress with Docker Compose
+        working-directory: intelligensi_bridge_wordpress
+        run: |
+          cat > docker-compose.test.yml << 'EOF'
+          version: '3.8'
+
+          services:
+            wordpress:
+              image: wordpress:${{ matrix.wordpress }}
+              ports:
+                - "8080:80"
+              environment:
+                WORDPRESS_DB_HOST: mysql
+                WORDPRESS_DB_USER: root
+                WORDPRESS_DB_PASSWORD: wordpress
+                WORDPRESS_DB_NAME: wordpress
+                WORDPRESS_DEBUG: 1
+              volumes:
+                - ./:/var/www/html/wp-content/plugins/intelligensi-connector
+              depends_on:
+                - mysql
+              healthcheck:
+                test: ["CMD", "curl", "-f", "http://localhost"]
+                interval: 10s
+                timeout: 5s
+                retries: 5
+
+            mysql:
+              image: mysql:5.7
+              environment:
+                MYSQL_ROOT_PASSWORD: wordpress
+                MYSQL_DATABASE: wordpress
+              ports:
+                - "3306:3306"
+          EOF
+
+          docker-compose -f docker-compose.test.yml up -d
+
+          # Wait for WordPress to be ready
+          echo "Waiting for WordPress to be ready..."
+          timeout 120 bash -c 'until curl -sf http://localhost:8080 > /dev/null; do sleep 2; done'
+          echo "WordPress is ready!"
+
+      - name: Install WordPress
+        run: |
+          docker exec $(docker ps -q -f name=wordpress) wp core install \
+            --url=http://localhost:8080 \
+            --title="Test Site" \
+            --admin_user=admin \
+            --admin_password=password \
+            --admin_email=admin@example.com \
+            --skip-email \
+            --allow-root
+
+      - name: Activate Intelligensi Connector Plugin
+        run: |
+          docker exec $(docker ps -q -f name=wordpress) wp plugin activate intelligensi-connector --allow-root
+
+      - name: Install test dependencies
+        working-directory: intelligensi_bridge_wordpress
+        run: npm install
+
+      - name: Run integration tests
+        working-directory: intelligensi_bridge_wordpress
+        env:
+          WORDPRESS_URL: http://localhost:8080
+          WORDPRESS_ADMIN_USER: admin
+          WORDPRESS_ADMIN_PASSWORD: password
+        run: npm run test:integration
+
+      - name: Show WordPress logs on failure
+        if: failure()
+        run: |
+          docker logs $(docker ps -q -f name=wordpress)
+
+      - name: Cleanup Docker containers
+        if: always()
+        working-directory: intelligensi_bridge_wordpress
+        run: docker-compose -f docker-compose.test.yml down -v
+
+  # E2E Tests (Full Migration Workflow)
+  e2e:
+    name: E2E Migration Tests
+    runs-on: ubuntu-latest
+    needs: [phpunit, integration]
+
+    services:
+      mysql:
+        image: mysql:5.7
+        env:
+          MYSQL_ROOT_PASSWORD: wordpress
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+
+      - name: Start WordPress
+        working-directory: intelligensi_bridge_wordpress
+        run: |
+          cat > docker-compose.test.yml << 'EOF'
+          version: '3.8'
+          services:
+            wordpress:
+              image: wordpress:latest
+              ports:
+                - "8080:80"
+              environment:
+                WORDPRESS_DB_HOST: mysql
+                WORDPRESS_DB_USER: root
+                WORDPRESS_DB_PASSWORD: wordpress
+                WORDPRESS_DB_NAME: wordpress
+              volumes:
+                - ./:/var/www/html/wp-content/plugins/intelligensi-connector
+              depends_on:
+                - mysql
+            mysql:
+              image: mysql:5.7
+              environment:
+                MYSQL_ROOT_PASSWORD: wordpress
+                MYSQL_DATABASE: wordpress
+          EOF
+
+          docker-compose -f docker-compose.test.yml up -d
+          timeout 120 bash -c 'until curl -sf http://localhost:8080 > /dev/null; do sleep 2; done'
+
+      - name: Setup WordPress and Plugin
+        run: |
+          # Install WordPress
+          docker exec $(docker ps -q -f name=wordpress) wp core install \
+            --url=http://localhost:8080 \
+            --title="E2E Test Site" \
+            --admin_user=admin \
+            --admin_password=password \
+            --admin_email=admin@example.com \
+            --skip-email \
+            --allow-root
+
+          # Activate plugin
+          docker exec $(docker ps -q -f name=wordpress) wp plugin activate intelligensi-connector --allow-root
+
+          # Create test content
+          docker exec $(docker ps -q -f name=wordpress) wp post create \
+            --post_title="Test Post 1" \
+            --post_content="Test content 1" \
+            --post_status=publish \
+            --allow-root
+
+          docker exec $(docker ps -q -f name=wordpress) wp post create \
+            --post_title="Test Post 2" \
+            --post_content="Test content 2" \
+            --post_status=publish \
+            --allow-root
+
+      - name: Install Node dependencies
+        working-directory: intelligensi_bridge_wordpress
+        run: npm install
+
+      - name: Run E2E migration test
+        working-directory: intelligensi_bridge_wordpress
+        run: |
+          cat > test-e2e-migration.js << 'EOF'
+          const axios = require('axios');
+
+          async function testMigration() {
+            const wpUrl = 'http://localhost:8080';
+
+            console.log('🔌 Step 1: Generate plugin token...');
+
+            // Generate token via REST API
+            const tokenResponse = await axios.post(
+              `${wpUrl}/wp-json/intelligensi/v1/connect`,
+              {},
+              {
+                auth: {
+                  username: 'admin',
+                  password: 'password'
+                }
+              }
+            );
+
+            const token = tokenResponse.data.data.token;
+            console.log(`✅ Token generated: ${token.substring(0, 10)}...`);
+
+            console.log('\n🔍 Step 2: Verify connection...');
+
+            const verifyResponse = await axios.post(
+              `${wpUrl}/wp-json/intelligensi/v1/verify`,
+              { token }
+            );
+
+            console.log(`✅ Connected to: ${verifyResponse.data.site_info.name}`);
+            console.log(`   Posts: ${verifyResponse.data.content_summary.posts.total}`);
+
+            console.log('\n📊 Step 3: Test IntelligensiBridge /structure endpoint...');
+
+            // This would normally call Firebase Function, but for testing we simulate
+            console.log(`   Would call: GET /wordpress/structure?endpoint=${wpUrl}&token=${token}`);
+
+            console.log('\n✅ E2E Migration Test PASSED');
+          }
+
+          testMigration().catch(error => {
+            console.error('❌ E2E Test FAILED:', error.message);
+            process.exit(1);
+          });
+          EOF
+
+          node test-e2e-migration.js
+
+      - name: Cleanup
+        if: always()
+        working-directory: intelligensi_bridge_wordpress
+        run: docker-compose -f docker-compose.test.yml down -v

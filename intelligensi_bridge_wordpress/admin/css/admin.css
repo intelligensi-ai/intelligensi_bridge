@@ -1,0 +1,78 @@
+/**
+ * Admin Styles for Intelligensi.ai Connector
+ *
+ * @package Intelligensi_Connector
+ */
+
+.intelligensi-settings .card {
+	max-width: 800px;
+	margin-bottom: 20px;
+}
+
+.intelligensi-settings h2 {
+	margin-top: 0;
+}
+
+#intelligensi-token {
+	font-family: 'Courier New', monospace;
+	font-size: 16px;
+	width: 100%;
+	padding: 12px;
+	border: 2px solid #2271b1;
+	border-radius: 4px;
+	background: #f9f9f9;
+}
+
+.intelligensi-token-container {
+	background: #f0f0f1;
+	padding: 20px;
+	border-radius: 4px;
+	margin: 20px 0;
+}
+
+.intelligensi-notice {
+	padding: 12px;
+	margin: 20px 0;
+	border-left: 4px solid #00a32a;
+	background: #f0f6fc;
+}
+
+.intelligensi-notice.warning {
+	border-left-color: #dba617;
+	background: #fcf9e8;
+}
+
+.intelligensi-notice.error {
+	border-left-color: #d63638;
+	background: #fcf0f1;
+}
+
+.intelligensi-steps ol {
+	line-height: 2;
+	font-size: 14px;
+}
+
+.intelligensi-info-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.intelligensi-info-table td {
+	padding: 10px;
+	border-bottom: 1px solid #dcdcde;
+}
+
+.intelligensi-info-table td:first-child {
+	width: 180px;
+	font-weight: 600;
+}
+
+.button.intelligensi-copy {
+	margin-right: 10px;
+}
+
+.dashicons-admin-site-alt3 {
+	color: #2271b1;
+	vertical-align: middle;
+	margin-right: 8px;
+}

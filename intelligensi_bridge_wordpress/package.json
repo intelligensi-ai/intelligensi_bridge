@@ -1,0 +1,29 @@
+{
+  "name": "intelligensi-connector",
+  "version": "1.0.0",
+  "description": "WordPress connector plugin for Intelligensi.ai content migration",
+  "scripts": {
+    "test:integration": "node tests/integration/run-integration-tests.js",
+    "docker:start": "docker-compose -f docker-compose.test.yml up -d",
+    "docker:stop": "docker-compose -f docker-compose.test.yml down -v",
+    "docker:logs": "docker-compose -f docker-compose.test.yml logs -f wordpress"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/intelligensi-ai/Intelligensi.ai.v2.git"
+  },
+  "keywords": [
+    "wordpress",
+    "migration",
+    "content",
+    "cms",
+    "intelligensi"
+  ],
+  "author": "Michael O'Boyle and Claude Code",
+  "license": "GPL-2.0+",
+  "devDependencies": {
+    "axios": "^1.6.0",
+    "chai": "^4.3.10",
+    "mocha": "^10.2.0"
+  }
+}
